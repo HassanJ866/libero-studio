@@ -1,0 +1,441 @@
+//! Topic-related actions.
+
+use arrow::error::ArrowError;
+use datafusion::physical_plan::{EmptyRecordBatchStream, SendableRecordBatchStream};
+use futures::StreamExt;
+use mosaicod_core::{
+    self as core,
+    types::{self, MetadataBlob, TopicLocator},
+};
+use mosaicod_ext as ext;
+use mosaicod_facade::{self as facade};
+use mosaicod_grpc_common as grpc_common;
+use mosaicod_marshal::{self as marshal, ActionResponse, requests};
+use mosaicod_query as query;
+use tokio::sync::mpsc;
+use tokio_stream::wrappers::ReceiverStream;
+use tracing::{info, trace, warn};
+
+use crate::flight::DoActionStream;
+
+const MAX_BUFFER_CHANNEL_SIZE: usize = 128;
+
+/// Creates a new topic with the given name and metadata.
+pub async fn create(
+    ctx: &facade::Context,
+    name: String,
+    session_uuid: String,
+    serialization_format: types::Format,
+    ontology_tag: String,
+    user_metadata: &[u8],
+) -> grpc_common::Result<ActionResponse> {
+    info!("requested resource {} creation", name);
+
+    // Empty `user_metadata` means no metadata was provided, not malformed JSON.
+    let user_mdata = if user_metadata.is_empty() {
+        None
+    } else {
+        Some(marshal::JsonMetadataBlob::try_from_slice(user_metadata)?)
+    };
+
+    let received_session_uuid: types::Uuid = session_uuid
+        .parse()
+        .map_err(|_| core::Error::bad_uuid(session_uuid))?;
+
+    let ontology_metadata =
+        types::TopicOntologyMetadata::new(ontology_tag, serialization_format, user_mdata);
+
+    let topic_locator = name.parse::<types::TopicLocator>()?;
+    let topic_uuid = facade::topic::try_create(
+        ctx,
+        &topic_locator,
+        &received_session_uuid,
+        ontology_metadata,
+    )
+    .await?;
+
+    trace!(
+        "resource `{}` created with uuid {}",
+        topic_locator, topic_uuid,
+    );
+
+    Ok(ActionResponse::topic_create(topic_uuid))
+}
+
+/// Deletes a topic (it doesn't matter if it's still open or archived).
+pub async fn delete(ctx: &facade::Context, locator: String) -> grpc_common::Result<ActionResponse> {
+    warn!("requested deletion of resource `{}`", locator);
+
+    let topic_locator = locator.parse::<types::TopicLocator>()?;
+    facade::topic::delete(ctx, &topic_locator, types::allow_data_loss()).await?;
+
+    warn!("resource {} deleted", topic_locator);
+
+    Ok(ActionResponse::topic_delete())
+}
+
+/// Creates a notification for a topic.
+pub async fn notification_create(
+    ctx: &facade::Context,
+    locator: &str,
+    notification_type: &str,
+    msg: &str,
+) -> grpc_common::Result<ActionResponse> {
+    info!("notification for {}", locator);
+
+    let topic_locator = locator.parse::<types::TopicLocator>()?;
+
+    let notification_type = notification_type
+        .parse()
+        .map_err(|_| grpc_common::Error::invalid_notification_type(notification_type))?;
+
+    facade::topic::notify(ctx, &topic_locator, notification_type, msg).await?;
+
+    Ok(ActionResponse::topic_notification_create())
+}
+
+/// Lists all notifications for a topic.
+pub async fn notification_list(
+    ctx: &facade::Context,
+    locator: String,
+) -> grpc_common::Result<ActionResponse> {
+    info!("notification list for {}", locator);
+
+    let topic_locator = locator.parse::<types::TopicLocator>()?;
+    let notifications = facade::topic::notification_list(ctx, &topic_locator).await?;
+
+    Ok(ActionResponse::topic_notification_list(notifications))
+}
+
+/// Purges all notifications for a topic.
+pub async fn notification_purge(
+    ctx: &facade::Context,
+    locator: String,
+) -> grpc_common::Result<ActionResponse> {
+    warn!("notification purge for {}", locator);
+
+    let topic_locator = locator.parse::<types::TopicLocator>()?;
+    facade::topic::notification_purge(ctx, &topic_locator).await?;
+
+    Ok(ActionResponse::topic_notification_purge())
+}
+
+/// Builds a filtered streaming query over a topic.
+///
+/// Reads the topic's Parquet data with the provided ontology_filter and
+/// optional ts window applied as predicate pushdown, returning a lazy
+/// SendableRecordBatchStream of matching record batches.
+pub async fn query_by_timestamp(
+    context: &facade::Context,
+    locator: &types::TopicLocator,
+    ts: Option<types::TimestampRange>,
+    ontology_filter: query::OntologyFilter,
+) -> grpc_common::Result<SendableRecordBatchStream> {
+    let params = facade::topic::streaming_read_prepare(context, locator).await?;
+    let format = params.metadata.ontology_metadata.serialization_format;
+    let topic_tag = &params.metadata.ontology_metadata.ontology_tag;
+
+    // Check if filter tag is registered before execute query
+    for filter_tag in ontology_filter.ontology_tags() {
+        if filter_tag != topic_tag {
+            Err(core::Error::unsupported_ontology_type(format!(
+                "wrong ontology tag {filter_tag}, topic uses {topic_tag}"
+            )))?;
+        }
+    }
+
+    // A topic without data has no data files to read
+    let Some(optimal_batch_size) = params.optimal_batch_size else {
+        return Ok(Box::pin(EmptyRecordBatchStream::new(
+            ext::arrow::empty_schema_ref(),
+        )));
+    };
+
+    let mut result = context
+        .timeseries_querier
+        .read(params.data_folder_path, format, Some(optimal_batch_size))
+        .await?;
+
+    if let Some(ts_range) = ts {
+        result = result.filter_by_timestamp_range(ts_range)?;
+    }
+
+    result = result.filter(ontology_filter.into_ontology_predicate_group())?;
+
+    Ok(result.stream().await?)
+}
+
+type ClusteringResult =
+    std::result::Result<ext::arrow_filter::Cluster, ext::arrow_filter::ClusteringError>;
+
+pub async fn filter_clusterize(
+    ctx: &facade::Context,
+    locator: String,
+    clustering_dt_ns: u64,
+    ontology_filter: query::OntologyFilter,
+    timestamp_range: Option<types::TimestampRange>,
+) -> grpc_common::Result<DoActionStream> {
+    info!("filter clusterize for {}", locator);
+
+    let rx = spawn_cluster_stream(
+        ctx,
+        locator,
+        clustering_dt_ns,
+        ontology_filter,
+        timestamp_range,
+    )
+    .await?;
+
+    let stream = rx.map(|res| match res {
+        Ok(cluster) => cluster_to_flight_result(cluster, ActionResponse::topic_filter_clusterize),
+        Err(e) => Err(e.to_status()),
+    });
+
+    Ok(Box::pin(stream))
+}
+
+/// Sets up the full pipeline for a single topic: validates input, opens the
+/// filtered RecordBatch stream, spawns the clustering task, and returns the
+/// receiver end of the cluster channel.
+async fn spawn_cluster_stream(
+    ctx: &facade::Context,
+    locator: String,
+    clustering_dt_ns: u64,
+    ontology_filter: query::OntologyFilter,
+    timestamp_range: Option<types::TimestampRange>,
+) -> grpc_common::Result<ReceiverStream<ClusteringResult>> {
+    if let Some(ts_range) = &timestamp_range
+        && ts_range.is_empty()
+    {
+        Err(core::Error::bad_timestamp_range(*ts_range))?;
+    }
+
+    // Check at least one ontology filter is present
+    if ontology_filter.is_empty() {
+        Err(core::Error::bad_request(format!(
+            "At least 1 filtering condition is required, found {}",
+            ontology_filter.len()
+        )))?;
+    }
+
+    // Check clustering_dt_ns
+    let dt_ns = if clustering_dt_ns == 0 {
+        u64::MAX
+    } else {
+        clustering_dt_ns
+    };
+
+    // Setup query
+    let topic_locator = locator.parse::<types::TopicLocator>()?;
+    let timestamp_column = core::constants::ARROW_SCHEMA_COLUMN_NAME_INDEX_TIMESTAMP.to_owned();
+
+    // RecordBatch stream filtered by timestamp if any and ontology
+    let batch_stream = query_by_timestamp(ctx, &topic_locator, timestamp_range, ontology_filter)
+        .await?
+        .map(|item| item.map_err(|e| ArrowError::ExternalError(Box::new(e))));
+
+    // Channel Setup
+    // Bridges the background clustering task with the gRPC response stream.
+    // The channel carries ['Result<Cluster, ClusteringError>`]: the task pushes
+    // successful clusters and streaming-time errors, in the order they occur.
+    // The downstream `map` converts each variant into the corresponding Flight
+    // payload or [`tonic::Status`], so the client sees errors interleaved with
+    // data at the exact position where they happened.
+    let (tx, rx) = mpsc::channel::<ClusteringResult>(MAX_BUFFER_CHANNEL_SIZE);
+
+    tokio::spawn(async move {
+        let _ =
+            ext::arrow_filter::topic_filter_clusterize(batch_stream, dt_ns, &timestamp_column, tx)
+                .await;
+    });
+
+    Ok(ReceiverStream::new(rx))
+}
+
+/// Converts a [`Cluster`](ext::arrow_filter::Cluster) into an [`arrow_flight::Result`] payload.
+///
+/// `F` is a one-shot closure that selects the correct [`ActionResponse`] variant
+/// for the operation being performed, either a clusterize or an intersect result.
+fn cluster_to_flight_result<F>(
+    cluster: ext::arrow_filter::Cluster,
+    action_builder: F,
+) -> std::result::Result<arrow_flight::Result, tonic::Status>
+where
+    F: FnOnce(ext::arrow_filter::Cluster) -> ActionResponse,
+{
+    let bytes = action_builder(cluster).bytes();
+    Ok(arrow_flight::Result::new(bytes))
+}
+
+pub async fn filter_intersect(
+    ctx: &facade::Context,
+    topics: Vec<requests::TopicClusterizeParams>,
+    intersect_dt_ns: u64,
+) -> grpc_common::Result<DoActionStream> {
+    info!("filter intersect for {} topics", topics.len());
+
+    if topics.len() < 2 {
+        Err(core::Error::bad_request(
+            "at least 2 topics are required".to_string(),
+        ))?;
+    }
+
+    let locators = topics
+        .iter()
+        .map(|t| {
+            t.locator
+                .parse::<TopicLocator>()
+                .map_err(|_| core::Error::bad_request("invalid topic locator".to_string()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    // All topics must belong to the same sequence.
+    let first_seq = &locators[0].sequence;
+    for loc in &locators[1..] {
+        if loc.sequence != *first_seq {
+            Err(core::Error::bad_request(format!(
+                "all topics must belong to sequence {first_seq}, but {loc} belongs to {}",
+                loc.sequence
+            )))?;
+        }
+    }
+
+    // One clustering task per topic
+    let mut receivers = Vec::with_capacity(topics.len());
+    for tfc in topics {
+        let ontology = requests::topic_clusterize_ontology(&tfc)?;
+        let rx = spawn_cluster_stream(
+            ctx,
+            tfc.locator,
+            tfc.clustering_dt_ns,
+            ontology,
+            tfc.timestamp_range.map(marshal::timestamp_range_from_proto),
+        )
+        .await?;
+        receivers.push(rx);
+    }
+
+    let (out_tx, out_rx) = mpsc::channel::<ClusteringResult>(MAX_BUFFER_CHANNEL_SIZE);
+
+    tokio::spawn(async move {
+        let _ = intersect_cluster_streams(receivers, intersect_dt_ns, out_tx).await;
+    });
+
+    let stream = ReceiverStream::new(out_rx).map(|res| match res {
+        Ok(cluster) => cluster_to_flight_result(cluster, ActionResponse::topic_filter_intersect),
+        Err(e) => Err(e.to_status()),
+    });
+
+    Ok(Box::pin(stream))
+}
+
+/// At each step the stream with the smallest end_ns (min_end) is always
+/// advanced. If all active clusters overlap within intersect_dt_ns
+/// (max_start <= min_end + dt) an intersection is emitted before advancing.
+///
+/// Natural exhaustion of any stream stops the algorithm: with fewer streams
+/// than originally requested, intersections are no longer meaningful.
+/// A stream error terminates the intersection immediately: the error is
+/// forwarded to the client as the last item and the function returns.
+async fn intersect_cluster_streams(
+    streams: Vec<ReceiverStream<ClusteringResult>>,
+    intersect_dt_ns: u64,
+    out: mpsc::Sender<ClusteringResult>,
+) -> std::result::Result<(), ext::arrow_filter::ClusteringError> {
+    let mut current_cluster: Vec<ext::arrow_filter::Cluster> = Vec::new();
+    let mut active_streams: Vec<ReceiverStream<ClusteringResult>> = Vec::new();
+
+    for mut stream in streams {
+        match advance_one(&mut stream).await {
+            Ok(Some(c)) => {
+                current_cluster.push(c);
+                active_streams.push(stream);
+            }
+            Ok(None) => return Ok(()), // a topic without clusters cannot intersect the others
+            Err(e) => {
+                out.send(Err(e))
+                    .await
+                    .map_err(|_| ext::arrow_filter::ClusteringError::ChannelClosed)?;
+                return Ok(());
+            }
+        }
+    }
+
+    let mut cluster_id: u64 = 0;
+
+    loop {
+        if current_cluster.is_empty() {
+            break;
+        }
+
+        let mut max_start = i64::MIN;
+        let mut min_end = i64::MAX;
+        let mut idx = 0;
+
+        for (i, c) in current_cluster.iter().enumerate() {
+            if min_end > c.timestamp_range.end.as_i64() {
+                min_end = c.timestamp_range.end.as_i64();
+                idx = i;
+            }
+
+            if max_start < c.timestamp_range.start.as_i64() {
+                max_start = c.timestamp_range.start.as_i64();
+            }
+        }
+
+        let start_le_end_plus_dt = match min_end.checked_add_unsigned(intersect_dt_ns) {
+            Some(sum) => max_start <= sum,
+            None => true,
+        };
+
+        if start_le_end_plus_dt {
+            let (start_ns, end_ns) = if max_start <= min_end {
+                (max_start, min_end)
+            } else {
+                // Split intersect_dt_ns symmetrically but round the second half
+                // up (ceiling) so that lo + hi == intersect_dt_ns exactly.
+                // Without this, odd values truncate both halves to the same
+                // floor and produce start_ns > end_ns when gap == intersect_dt_ns.
+                let lo = intersect_dt_ns / 2;
+                let hi = intersect_dt_ns - lo;
+                (
+                    max_start.saturating_sub_unsigned(lo),
+                    min_end.saturating_add_unsigned(hi),
+                )
+            };
+            out.send(Ok(ext::arrow_filter::Cluster {
+                id: cluster_id,
+                timestamp_range: types::TimestampRange::between(start_ns.into(), end_ns.into()),
+            }))
+            .await
+            .map_err(|_| ext::arrow_filter::ClusteringError::ChannelClosed)?;
+            cluster_id += 1;
+        }
+
+        match advance_one(&mut active_streams[idx]).await {
+            Ok(Some(c)) => current_cluster[idx] = c,
+            Ok(None) => break, // empty stream
+            Err(e) => {
+                out.send(Err(e))
+                    .await
+                    .map_err(|_| ext::arrow_filter::ClusteringError::ChannelClosed)?;
+                return Ok(());
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Reads the next item from stream. Returns Some(cluster) on success,
+/// None on natural exhaustion, Err(e) on a stream error.
+#[inline]
+async fn advance_one(
+    stream: &mut ReceiverStream<ClusteringResult>,
+) -> std::result::Result<Option<ext::arrow_filter::Cluster>, ext::arrow_filter::ClusteringError> {
+    match stream.next().await {
+        Some(Ok(c)) => Ok(Some(c)),
+        Some(Err(e)) => Err(e),
+        None => Ok(None),
+    }
+}

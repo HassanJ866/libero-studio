@@ -1,0 +1,18 @@
+[package]
+name = "mosaicod"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "mosaicod"
+
+[dependencies]
+mosaicod-build = { workspace = true }
+mosaicod-commands = { workspace = true }
+mosaicod-config = { workspace = true }
+mosaicod-core = { workspace = true }
+
+clap = { workspace = true }
+
+mimalloc = { workspace = true }

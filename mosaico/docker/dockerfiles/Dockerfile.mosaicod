@@ -1,0 +1,33 @@
+FROM rust:1.94-slim-bookworm AS builder
+
+ARG GIT_HASH=undefined
+# Tag of the commit, set for release builds since `.git` is not part of the image.
+ARG GIT_TAG=
+
+WORKDIR /mosaicod
+
+RUN apt-get update && \
+  apt-get install -y \
+  pkg-config \
+  libpq-dev \
+  build-essential \
+  ca-certificates 
+
+COPY mosaicod/Cargo.toml mosaicod/Cargo.lock ./
+COPY mosaicod/crates ./crates
+COPY mosaicod/tests ./tests
+COPY mosaicod/bin ./bin
+# mosaicod-proto's build.rs reads `.proto` files from the repo-root `proto/`
+# folder (three levels up from crates/mosaicod-proto) — mirror that layout
+# here since the build context is now the repo root, not `mosaicod/`.
+COPY proto /proto
+
+RUN GIT_HASH=${GIT_HASH} GIT_TAG=${GIT_TAG} SQLX_OFFLINE=true cargo build --bin mosaicod --profile docker
+
+FROM gcr.io/distroless/cc-debian12
+
+WORKDIR /mosaicod
+
+COPY --from=builder /mosaicod/target/docker/mosaicod /usr/local/bin/mosaicod
+
+ENTRYPOINT ["mosaicod"]

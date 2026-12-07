@@ -1,0 +1,57 @@
+from mosaicolabs.comm import MosaicoClient
+from mosaicolabs.query.builders import QuerySequence, QueryTopic
+from testing.integration.config import (
+    UPLOADED_IMU_FRONT_TOPIC,
+    UPLOADED_SEQUENCE_NAME,
+)
+
+
+def test_query_bug_218_fail(
+    mosaico_client: MosaicoClient,
+    inject_synthetic_sequence,  # Ensure the data are available on the data platform
+):
+    # --- Passing Test ---
+    # Test Existence of fields alone:
+    # Query by sequence metadata ONLY
+    query_resp = mosaico_client.query(
+        QuerySequence().with_user_metadata("visibility", eq="team-01"),
+    )
+
+    # We do expect a successful query
+    assert query_resp is not None and not query_resp.is_empty()
+    assert query_resp[0].sequence.name == UPLOADED_SEQUENCE_NAME
+
+    # --- Passing Test ---
+    # Test Existence of fields alone:
+    # Query by sequence metadata ONLY
+    query_resp = mosaico_client.query(
+        QueryTopic().with_user_metadata("sensor_id", eq="imu_front_01"),
+    )
+
+    # We do expect a successful query
+    assert query_resp is not None and not query_resp.is_empty()
+    assert query_resp[0].sequence.name == UPLOADED_SEQUENCE_NAME
+    assert len(query_resp[0].topics) == 1
+    assert query_resp[0].topics[0].name == UPLOADED_IMU_FRONT_TOPIC
+
+    # Query by sequence metadata AND topic name
+    query_resp = mosaico_client.query(
+        QuerySequence().with_user_metadata("visibility", eq="team-01"),
+        QueryTopic().with_name(UPLOADED_IMU_FRONT_TOPIC),
+    )
+    # We do expect a successful query
+    assert query_resp is not None and not query_resp.is_empty()
+    assert query_resp[0].sequence.name == UPLOADED_SEQUENCE_NAME
+    assert len(query_resp[0].topics) == 1
+    assert query_resp[0].topics[0].name == UPLOADED_IMU_FRONT_TOPIC
+
+    # Query by topic metadata AND sequence name
+    query_resp = mosaico_client.query(
+        QuerySequence().with_user_metadata("visibility", eq="team-01"),
+        QueryTopic().with_user_metadata("sensor_id", eq="imu_front_01"),
+    )
+    # We do expect a successful query
+    assert query_resp is not None and not query_resp.is_empty()
+    assert query_resp[0].sequence.name == UPLOADED_SEQUENCE_NAME
+    assert len(query_resp[0].topics) == 1
+    assert query_resp[0].topics[0].name == UPLOADED_IMU_FRONT_TOPIC

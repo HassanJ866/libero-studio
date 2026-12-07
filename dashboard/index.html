@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LIBERO Studio · Mosaico</title>
+  <link rel="icon" type="image/png" sizes="64x64" href="/assets/libero-studio-icon.png">
+  <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/showcase.css"><link rel="stylesheet" href="/policy.css"><script defer src="/app.js"></script><script type="module" src="/showcase.js"></script>
+</head>
+<body>
+<header><img src="/assets/mosaico.svg" alt="Mosaico"><span class="divider"></span><strong>LIBERO Studio</strong><nav class="studio-nav" inert aria-label="Studio workspace"><button data-workspace="replay" aria-pressed="true">Replay</button><button data-workspace="query" aria-pressed="false">Search</button><button data-workspace="groups" aria-pressed="false">Groups <span id="collectionCount" hidden></span></button><button data-workspace="policy" aria-pressed="false">Policies</button></nav><span id="status" role="status">Connecting…</span></header>
+<dialog id="importLoading" aria-label="Loading studio data" aria-live="polite" hidden><span class="import-spinner" aria-hidden="true"></span><strong>Reading Mosaico data…</strong></dialog>
+<main>
+  <aside class="studio-rail" aria-label="Recording tools">
+  <details id="library" open>
+    <summary>Search</summary>
+    <div class="library-body">
+      <section class="browse-controls" aria-label="Choose a recording">
+        <label>LIBERO suite<select id="suite"></select></label>
+        <label>Task<span class="task-picker"><span id="taskDescription" aria-hidden="true"></span><select id="taskChoice" aria-label="LIBERO task"></select></span></label>
+        <select id="record" hidden aria-label="Task recording"></select>
+        <div class="demo-navigation" hidden><button id="prevDemo" aria-label="Previous demo">‹ Previous</button><output id="demoCount"></output><button id="nextDemo" aria-label="Next demo">Next ›</button></div>
+      </section>
+      <section id="momentPanel" aria-labelledby="momentHeading"><h2 id="momentHeading">Find moments</h2>
+        <form id="momentForm">
+          <label>Look for<select id="momentEvent"></select></label>
+          <p id="eventHelp"></p>
+          <label>Search in<select id="searchScope"><option value="demo">This task</option><option value="all">All imported tasks</option></select></label>
+          <label id="rewardFilter" hidden>Reward equals<input id="rewardValue" type="number" min="0" max="255" value="1"></label>
+          <button class="primary" id="findMoments" disabled>Find moments</button>
+        </form>
+        <p id="momentStatus" role="status"></p><div id="momentList"></div>
+      </section>
+    </div>
+  </details>
+  </aside>
+  <article>
+    <div id="error" role="alert"></div><div id="activity" role="status"></div>
+    <div id="viewer" hidden>
+      <section class="console">
+        <div class="panelhead"><h1 id="task"></h1><span id="frameLabel"></span></div>
+        <div class="replay-stage">
+          <div id="scenePanel" hidden><div id="sceneHost"></div><span id="sceneStatus" role="status"></span></div>
+          <details id="cameraPanel" open><summary id="inspectorMove" title="Click to collapse">Inspector</summary><div id="inspectorResize" role="separator" aria-label="Resize inspector" aria-orientation="vertical" tabindex="0" title="Drag to resize width and height"></div><div class="inspector-tabs" role="tablist" aria-label="Inspector view"><button id="cameraTab" role="tab" aria-selected="true" aria-controls="cameras">Cameras</button><button id="telemetryTab" role="tab" aria-selected="false" aria-controls="inspector">Telemetry</button></div><div id="cameras" aria-label="Synchronized camera views"></div>      <section class="telemetry" id="inspector" hidden>
+
+        <label class="signal-picker">Signal<select id="signal"></select></label>
+        <svg id="signalPlot" role="img" aria-label="Signal over time" viewBox="0 0 620 200"></svg>
+      </section>
+</details>
+        </div>
+        <div class="transport"><button id="play" disabled>Play</button><output id="time">—</output><input id="seek" aria-label="Sample time" type="range" min="0" value="0"><button id="prev" aria-label="Previous sample">‹</button><button id="next" aria-label="Next sample">›</button></div>
+
+      </section>
+
+    </div>
+  </article>
+</main>
+<section id="showcase" class="studio-workbench" aria-label="Data workspace" hidden>
+  <div id="workError" class="notice error" role="alert" hidden></div>
+  <div id="queryWorkspace" class="page-shell" data-pane="list" hidden>
+    <div class="page-head">
+      <div><h1>Search</h1><p id="archiveSummary">LIBERO recording archive</p></div>
+      <button id="editScope" class="scope-button" disabled aria-label="Change search scope">Search scope</button>
+    </div>
+    <nav class="preset-nav" aria-labelledby="presetHeading">
+      <h2 id="presetHeading">Preset moments</h2>
+      <div id="queryPresets" role="tablist" aria-labelledby="presetHeading"></div>
+    </nav>
+    <div id="appliedQuery" role="tabpanel" aria-label="Applied query and results">
+    <section class="query-brief" aria-label="Applied query">
+      <div class="brief-question"><h2 id="queryTitle">Opening the archive…</h2><div id="queryPredicates" class="predicates"></div></div>
+      <button id="editQuery" class="edit-query" disabled>Edit query</button>
+    </section>
+    <div class="result-bar"><p id="resultSummary" role="status"></p></div>
+    <div class="query-layout">
+      <section class="results-panel panel" aria-label="Query results">
+        <div class="panel-heading"><h2>Matches</h2><button id="multiMode" class="text-button" hidden>Select multiple</button></div>
+        <div id="suiteFacets" class="suite-facets" role="group" aria-label="Filter these matches by suite" hidden></div>
+        <div id="bulkTools" class="list-tools" hidden><button id="selectMatches" class="text-button">Select all matches</button></div>
+        <div id="matchList" class="match-list" aria-label="Results"></div>
+      </section>
+      <section id="matchPanel" class="detail-panel panel" aria-label="Selected result"></section>
+    </div>
+    </div>
+  </div>
+  <div id="groupsWorkspace" class="page-shell" hidden>
+    <div class="page-head"><div><h1>Groups</h1><p>Review saved clips and export the intervals you include.</p></div>
+      <button id="findForGroup">Find moments</button></div>
+    <div class="groups-layout">
+      <aside class="group-library panel" aria-label="Saved groups"><div class="panel-heading"><h2>Your groups</h2><span id="libraryCount" class="count">0</span></div><div id="groupList"></div></aside>
+      <section id="groupDetail" class="group-detail panel" aria-label="Group details"></section>
+    </div>
+  </div>
+  <div id="policyWorkspace" class="page-shell" hidden>
+    <div class="page-head"><div><h1>Policies</h1><p>Explore LeRobot models and run SmolVLA on a LIBERO task.</p></div></div>
+    <div class="policy-layout">
+      <div class="policy-sidebar">
+        <form id="policyForm" class="panel policy-form">
+          <div class="panel-heading"><h2 id="policyFormTitle">New run</h2></div>
+          <label>Model<span class="policy-picker"><span id="policyModelHandle" aria-hidden="true"></span><select id="policyModel" aria-label="Model"></select></span></label>
+          <fieldset id="policyTaskFields">
+            <label>Task suite<select id="policySuite"></select></label>
+            <label>Instruction<span class="policy-picker"><span id="policyInstruction" aria-hidden="true"></span><select id="policyTask" aria-label="Task instruction" required></select></span></label>
+            <details class="policy-settings"><summary>Run settings</summary><label>Seed<input id="policySeed" type="number" min="0" max="2147483647" step="1" value="0" required></label><p>Sets the starting layout and the policy's random seed.</p><a id="policyCollection" target="_blank" rel="noreferrer">LeRobot benchmark collection ↗</a></details>
+          </fieldset>
+          <div class="policy-model-actions"><button id="runPolicy" class="accent" disabled>Run SmolVLA</button><a id="policyModelLink" target="_blank" rel="noreferrer">Model card ↗</a></div>
+          <p id="policyFormError" class="form-error" role="alert" hidden></p>
+        </form>
+        <section class="panel policy-history"><div class="panel-heading"><h2>Recent runs</h2><span id="policyCount" class="count"></span></div><div id="policyHistory"></div></section>
+      </div>
+      <section class="panel policy-result" id="policyResult" aria-label="Policy run">
+        <div class="policy-result-head"><div id="policyRunMeta" class="row-meta"></div><h2 id="policyRunTitle">Choose a task to run</h2><p id="policyRunSubtitle"></p></div>
+        <div class="policy-player-bar">
+          <div id="policyViewTabs" class="policy-view-tabs" aria-label="Replay view" hidden><button data-view="scene" aria-pressed="true">3D replay</button><button data-view="cameras" aria-pressed="false">Both cameras</button></div>
+          <div id="policyTransport" hidden><button id="policyPlay" aria-label="Play policy replay" disabled>Play</button><output id="policyTime"></output><input id="policySeek" type="range" min="0" step="1" value="0" aria-label="Policy replay sample"><output id="policyEnd"></output></div>
+        </div>
+        <div class="policy-stage" id="policyStage"><div id="policyScene"></div><div id="policyCameras" hidden></div><div id="policyProgress" role="status"></div><span id="policyOrbitHint" hidden>Drag to orbit · Scroll to zoom</span></div>
+        <div id="policyMoments" aria-label="Jump to a recorded event" hidden></div>
+        <details id="policyDetails" hidden><summary>Run details</summary><dl id="policyFacts"></dl></details>
+      </section>
+    </div>
+  </div>
+  <div id="selectionBar" class="selection-bar" hidden><strong id="barCount"></strong><button id="openSelection" class="accent">Save to group…</button></div>
+</section>
+<div id="replayReturn" class="replay-return" hidden><button id="returnWorkspace">Back to results</button><span id="replayOrigin"></span><button id="replayKeep" hidden>Keep &amp; next</button><button id="replayExclude" hidden>Exclude &amp; next</button></div>
+
+<dialog id="editorDialog" class="wb-dialog" aria-labelledby="editorTitle">
+  <form id="editorForm">
+    <div class="dialog-head"><div><h2 id="editorTitle">Edit query</h2><p>Choose the conditions that must hold at the same time.</p></div><button type="button" data-dismiss aria-label="Close query editor" class="close-button">×</button></div>
+    <div class="dialog-body">
+      <fieldset><legend>Find a match when</legend><div id="conditions"></div><button type="button" id="addCondition" class="text-button">+ Add condition</button></fieldset>
+      <details id="scopeSettings" class="fold"><summary id="scopeSummary">Search in all recordings</summary><label>Source<select id="labGroup"></select></label>
+        <div class="form-pair"><label>Suite<select id="labSuite"></select></label><label>Task<select id="labTask"></select></label></div>
+      </details>
+      <details class="fold"><summary>Timing settings</summary><div class="form-pair"><label>Minimum interval (s)<input id="minimumDuration" type="number" min="0" max="120" step="any" required></label><label>Maximum gap between samples (s)<input id="clusterGap" type="number" min="0.001" max="2" step="any" required></label></div><p class="field-help">Nearby matching samples form an interval. The standard gap for these 20 Hz recordings is 0.051 s.</p></details>
+      <button type="button" id="openRecipe" class="text-button">View the current query in Python</button><p id="editorError" class="form-error" role="alert"></p>
+    </div>
+    <div class="dialog-foot"><button type="button" data-dismiss>Cancel</button><button id="runQuery" class="accent">Run query</button></div>
+  </form>
+</dialog>
+<dialog id="recipeDialog" class="wb-dialog" aria-labelledby="recipeTitle"><div class="dialog-head"><div><h2 id="recipeTitle">SDK recipe</h2><p id="recipeStats"></p></div><button data-dismiss aria-label="Close recipe" class="close-button">×</button></div><pre id="queryRecipe"></pre><div class="dialog-foot"><button id="downloadRecipe">Download Python</button></div></dialog>
+<dialog id="selectionDialog" class="wb-dialog" aria-labelledby="selectionTitle">
+  <form id="selectionForm">
+    <div class="dialog-head"><div><h2 id="selectionTitle">Save to group</h2><p id="selectionSummary"></p></div><button type="button" data-dismiss aria-label="Close selection" class="close-button">×</button></div>
+    <div class="dialog-body"><div id="selectedItems" class="selected-items"></div><fieldset id="destinationFields"><legend>Group</legend>
+      <label>Destination<select id="groupDestination"></select></label>
+      <div id="newGroupFields"><label>Group name<input id="groupName" maxlength="100" placeholder="e.g. Release timing across suites" required></label></div>
+      <details class="fold"><summary>Save options</summary><label id="notesField">Notes (optional)<input id="groupNotes" maxlength="600" placeholder="What are you reviewing?"></label><div class="form-pair"><label>Context on each side (s)<input id="groupContext" type="number" min="0" max="5" step="any" value="0" required></label><label class="checkbox-label"><input id="groupCameras" type="checkbox"> Include both camera streams</label></div><p class="field-help">Each clip includes the pose, commands and selected signals. Context stops at the recording boundary.</p></details>
+    </fieldset><p id="selectionError" class="form-error" role="alert"></p></div>
+    <div class="dialog-foot"><button type="button" data-dismiss>Continue browsing</button><button id="saveGroup" class="accent">Create group</button></div>
+  </form>
+</dialog>
+<dialog id="clipDialog" class="wb-dialog" aria-labelledby="clipTitle"><div class="dialog-head"><div><h2 id="clipTitle">Inspect streams</h2><p id="clipRecording"></p></div><button data-dismiss aria-label="Close streams" class="close-button">×</button></div>
+  <div class="dialog-body"><div class="form-pair"><label>Start (s)<input id="clipFrom" type="number" min="0" step="any"></label><label>End, exclusive (s)<input id="clipTo" type="number" min="0" step="any"></label></div><div class="panel-heading"><h3>Streams</h3><button id="clipContext" class="text-button">Add 0.5 s context</button></div><div id="clipTopics" class="stream-choices"></div><p id="clipStatus" role="status" class="field-help"></p><div id="clipEvidence"></div></div>
+  <div class="dialog-foot"><button id="saveClip">Add to selection</button><button id="retrieveClip" class="accent">Read streams</button></div>
+</dialog>
+</body></html>

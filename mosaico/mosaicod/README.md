@@ -1,0 +1,1 @@
+Full documentation can be found at [https://docs.mosaico.dev/daemon](https://docs.mosaico.dev/daemon).

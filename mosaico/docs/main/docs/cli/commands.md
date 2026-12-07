@@ -1,0 +1,398 @@
+---
+title: Commands
+sidebar_position: 1
+description: "Reference for every mosaico CLI command: sequence, topic, and extension listings, stats, streaming, ROS/MCAP/LeRobot injection and ROS/MCAP extraction, and the SDK examples, with the handler format used to pipe results between them."
+---
+
+The `mosaico` command line tool gives you terminal access to the platform catalog: listing and inspecting sequences and topics, and streaming raw message data, without writing any Python.
+
+Install it with
+
+```bash
+pip install "mosaicolabs[cli]"
+```
+
+:::note
+The commands below need a connection profile to reach a `mosaicod` instance. If you haven't configured one yet, start with [Connection Profiles](profiles.md), then come back here.
+:::
+
+
+## `mosaico sequence`
+
+### `ls`
+
+Lists sequences matching a search pattern.
+
+```bash
+mosaico sequence ls [OPTIONS]
+```
+
+| Option | Default | Description |
+| :--- | --- | :--- |
+| `--locator <PATTERN>` | `*` | Glob-style search pattern on the sequence name. |
+| `--created-after <TIMESTAMP>` | | Only sequences created after this epoch-nanosecond timestamp. |
+| `--created-before <TIMESTAMP>` | | Only sequences created before this epoch-nanosecond timestamp. |
+| `-m`, `--metadata <KEY=VALUE>` | | Filter by user metadata. Repeatable; repeated filters are combined with a logical AND. |
+| `--limit <N>` | | Cap the number of results returned. |
+| `-o`, `--output <table\|csv>` | inferred | Force the output format (see [Piping](#piping)). |
+
+#### Examples
+
+List every sequence whose name starts with `drive_`:
+
+```bash
+mosaico sequence ls --locator "drive_*"
+```
+
+Filter on creation time and on two user metadata fields at once:
+
+```bash
+mosaico sequence ls --created-after 1704067200000000000 --metadata "vehicle=truck" --metadata "region=eu"
+```
+
+### `stat`
+
+Shows detailed information (creation time, size, contained topics, time range, metadata) for one or more sequences.
+
+```bash
+mosaico sequence stat [HANDLER...]
+```
+
+Handlers can be passed as positional arguments or piped in via stdin; at least one source is required.
+
+#### Examples
+
+```bash
+mosaico sequence stat "alpha_sequence,1700000000000000000,1700003600000000000"
+```
+
+```bash
+mosaico sequence ls --locator "alpha_*" | mosaico sequence stat
+```
+
+## `mosaico topic`
+
+### `ls`
+
+Lists topics matching a search pattern.
+
+```bash
+mosaico topic ls [OPTIONS]
+```
+
+| Option | Default | Description |
+| :--- | --- | :--- |
+| `--locator <PATTERN>` | `*` | Glob-style search pattern on the topic locator (`<sequence>/<topic_path>`). |
+| `-m`, `--metadata <KEY=VALUE>` | | Filter by user metadata. Repeatable; repeated filters are combined with a logical AND. |
+| `--limit <N>` | | Cap the number of results returned. |
+| `-o`, `--output <table\|csv>` | inferred | Force the output format (see [Piping](#piping)). |
+
+#### Examples
+
+```bash
+mosaico topic ls --locator "*/imu/*"
+```
+
+### `stat`
+
+Shows detailed information (creation time, size, ontology, time range, metadata) for one or more topics.
+
+```bash
+mosaico topic stat [HANDLER...]
+```
+
+Same handler resolution rules as `sequence stat`: positional arguments, or piped via stdin.
+
+#### Examples
+
+```bash
+mosaico topic ls --locator "my_sequence/*" | mosaico topic stat
+```
+
+### `mcat`
+
+Streams the raw messages of one or more topics to stdout as JSON Lines, one message per line. Because different topics can follow different ontologies (different fields entirely), this output is JSONL only; there is no tabular or CSV mode here.
+
+```bash
+mosaico topic mcat [OPTIONS] [HANDLER...]
+```
+
+| Option | Description |
+| :--- | :--- |
+| `--from-index <N>` | 0-based index of the first message to emit. |
+| `--count <N>` | Number of messages to emit. Omit to stream everything from the starting index onward. |
+
+Each emitted line carries the ontology fields plus `_timestamp` (epoch nanoseconds), `_topic`, and `_ontology`; any binary field is base64-encoded. If you pass several handlers that share the same topic locator but different time ranges, they're merged into a single stream covering the widest range (minimum start, maximum end) before reading begins.
+
+#### Examples
+
+Read the first 15 messages of a topic:
+
+```bash
+mosaico topic mcat --from-index 0 --count 15 "my_sequence/imu,1700000000000000000,1700003600000000000"
+```
+
+Chain a search straight into a read:
+
+```bash
+mosaico topic ls --locator "drive_01/*" | mosaico topic mcat --count 15
+```
+
+Extract a single field with `jq`:
+
+```bash
+mosaico topic mcat "my_sequence/imu,1700000000000000000,1700003600000000000" | jq '.x'
+```
+
+## `mosaico inject`
+
+Injects a ROS bag, an MCAP file or a LeRobot dataset. A ROS bag or an MCAP file becomes one new sequence. A LeRobot dataset becomes one new sequence per episode. The server is reached through the active connection profile, except with `--dry-run`, which never connects.
+
+### `ros`
+
+Injects a ROS 1 (`.bag`) or ROS 2 (`.mcap` / `.db3`) bag into a new sequence.
+
+```bash
+mosaico inject ros --name SEQUENCE_NAME [OPTIONS] BAG_PATH
+```
+
+| Option | Default | Description |
+| :--- | --- | :--- |
+| `-n`, `--name <NAME>` | required | Name of the target sequence. |
+| `--ros-distro <DISTRO>` | from the bag | ROS distribution used to parse the messages (e.g. `ros1_noetic`, `ros2_humble`). |
+| `-t`, `--topics <PATTERN>` | all topics | Topic filter, glob-style. Prefix with `!` to exclude. Repeatable; patterns are evaluated in order. |
+| `--metadata <JSON\|FILE>` | | Sequence metadata, as a JSON object or the path to a JSON file. |
+| `--topic-metadata <JSON\|FILE>` | | Mapping of exact topic name to metadata, as a JSON object or the path to a JSON file. |
+| `--update-if-exists` | | Append the bag's topics to the sequence if it already exists, instead of failing. |
+| `--dry-run` | | Print which topics would be ingested or rejected, without connecting to the server. |
+| `-l`, `--log <LEVEL>` | `INFO` | Logging verbosity. |
+
+The bag's file name is added to the sequence metadata under the `rosbag_injection` key, for traceability.
+
+#### Examples
+
+```bash
+mosaico inject ros \
+  --name "Test_Run_01" \
+  --topics "/camera/front/*" --topics /gps/fix \
+  --metadata ./metadata.json \
+  --ros-distro ros2_humble \
+  ./data.db3
+```
+
+### `mcap`
+
+Injects an MCAP file into a new sequence.
+
+```bash
+mosaico inject mcap --name SEQUENCE_NAME [OPTIONS] MCAP_PATH
+```
+
+Takes the same options as [`inject ros`](#ros), except `--ros-distro`, and filters by MCAP channel name with `-c`, `--channels <PATTERN>` instead of `--topics`. The file name is added to the sequence metadata under the `mcap_injection` key.
+
+#### Examples
+
+```bash
+mosaico inject mcap --name "Test_Run_01" --dry-run ./data.mcap
+```
+
+### `lerobot`
+
+Injects a LeRobot v3.0 dataset, one sequence per episode. Each episode becomes the sequence `<NAME>_episode_<INDEX>`, with the episode index zero-padded to 6 digits (e.g. `pusht_episode_000042`).
+
+```bash
+mosaico inject lerobot [OPTIONS] DATASET_PATH
+```
+
+| Option | Default | Description |
+| :--- | --- | :--- |
+| `-n`, `--name <NAME>` | dataset folder name | Prefix of the sequence names. |
+| `-c`, `--column-names <PATTERN>` | all columns | Filter on the image and timeseries features of `meta/info.json`, glob-style. Prefix with `!` to exclude. Repeatable; patterns are evaluated in order. |
+| `--metadata <JSON\|FILE>` | | Metadata attached to every sequence, as a JSON object or the path to a JSON file. |
+| `--topic-metadata <JSON\|FILE>` | | Mapping of exact topic name (e.g. `/timeseries`, `/observation/images/front`) to metadata, as a JSON object or the path to a JSON file. |
+| `--dry-run` | | Print which columns, topics and sequences would be ingested and which episodes would be skipped, without connecting to the server. |
+| `-l`, `--log <LEVEL>` | `INFO` | Logging verbosity. |
+
+Each image feature becomes its own `CompressedImage` topic (e.g. `observation.images.front` becomes `/observation/images/front`), and every other feature goes into a single `/timeseries` topic. A few columns are handled differently:
+
+- `timestamp` gives the time of every message, in nanoseconds from the start of the episode.
+- `index`, `frame_index` and `episode_index` are not ingested, and cannot be selected with `--column-names`.
+- `task_index` is ingested as a `task` column holding the task text from `meta/tasks.parquet` (e.g. `task_index=0` becomes `task="Pick up a sharpie"`). A dataset that has `task_index` and also a `task` (or `task.*`) feature cannot be opened: exclude one of them with `--column-names`.
+- Only image features (`dtype: image`) are ingested. Video features (`dtype: video`, LeRobot's default for cameras) are skipped with a warning: record the dataset with `--dataset.video=false` to keep its camera data.
+
+Every episode is checked before the first upload (timestamps present, increasing, `1 / fps` apart and starting at `0`, row count matching `meta/episodes`). An episode that fails a check is skipped with a warning, and its sequence is not created. An episode that fails to upload has its partial sequence deleted, and the injection continues with the next episode.
+
+Each sequence carries the episode length, tasks and statistics, and the dataset `meta/info.json`, under the reserved `_lerobot_` metadata key. See the [LeRobot Bridge](https://docs.mosaico.dev/python-sdk/SDK/bridges/lerobot/) page for the full mapping.
+
+The command exits with `0` once every episode is ingested, `1` if any episode was skipped or failed (after processing every other episode, and listing the failed ones at the end of the log) or on a fatal error (e.g. the server is unreachable or the dataset cannot be opened), and `130` when interrupted.
+
+#### Examples
+
+```bash
+mosaico inject lerobot \
+  --name pusht \
+  --column-names 'observation.*' --column-names '!observation.images.*' \
+  --dry-run \
+  ./datasets/pusht
+```
+
+## `mosaico extract`
+
+Extracts a sequence as a ROS bag or an MCAP file, or a set of sequences as a LeRobot dataset. The server is reached through the active connection profile.
+
+### `ros`
+
+Extracts a sequence and encodes it as a ROS 1 or ROS 2 bag, written under `<ROSBAG_PATH>/<SEQUENCE_NAME>`.
+
+```bash
+mosaico extract ros [OPTIONS] SEQUENCE_NAME
+```
+
+| Option | Default | Description |
+| :--- | --- | :--- |
+| `--rosbag-path <PATH>` | `.` | Directory where to save the bag. |
+| `--ros-distro <DISTRO>` | `ROS2_JAZZY` | Target ROS distribution (e.g. `ROS1_NOETIC`, `ROS2_HUMBLE`). |
+| `--storage-plugin <MCAP\|SQLITE3>` | `MCAP` | Storage plugin used for ROS 2 bags. |
+| `-t`, `--topics <PATTERN>` | all topics | Topic filter, glob-style. Prefix with `!` to exclude. Repeatable; patterns are evaluated in order. |
+| `--start-timestamp-ns <TIMESTAMP>` | | Inclusive lower bound (epoch ns) of the extracted window. |
+| `--end-timestamp-ns <TIMESTAMP>` | | Exclusive upper bound (epoch ns) of the extracted window. |
+| `--overwrite` | | Delete and recreate the output path if it already exists. |
+| `--dry-run` | | Print which topics would be extracted or rejected, without writing anything. |
+| `-l`, `--log <LEVEL>` | `INFO` | Logging verbosity. |
+
+#### Examples
+
+```bash
+mosaico extract ros \
+  --rosbag-path ./exports \
+  --ros-distro ROS2_HUMBLE \
+  --topics "/cam/*" --topics "!/cam/debug*" \
+  on_track_experiment
+```
+
+### `mcap`
+
+Extracts a sequence and rebuilds it as an MCAP file at `<MCAP_PATH>/<SEQUENCE_NAME>/<SEQUENCE_NAME>.mcap`.
+
+```bash
+mosaico extract mcap [OPTIONS] SEQUENCE_NAME
+```
+
+Takes `--mcap-path <PATH>` (default `.`) for the output directory, plus the same `--topics`, `--start-timestamp-ns`, `--end-timestamp-ns`, `--overwrite`, `--dry-run` and `--log` options as [`extract ros`](#ros-1).
+
+#### Examples
+
+```bash
+mosaico extract mcap --mcap-path ./exports --dry-run on_track_experiment
+```
+
+### `lerobot`
+
+Extracts sequences ingested with [`inject lerobot`](#lerobot) and writes them as a LeRobot v3.0 dataset under `<SAVING_PATH>/<NAME>`. Each sequence becomes one episode, in the order given.
+
+```bash
+mosaico extract lerobot [OPTIONS] SEQUENCE_NAME...
+```
+
+| Option | Default | Description |
+| :--- | --- | :--- |
+| `--saving-path <PATH>` | `.` | Directory where to save the dataset. |
+| `-n`, `--name <NAME>` | `LeRobotDataset` | Name of the dataset folder created under the saving path. |
+| `--overwrite` | | Replace the dataset folder if it already exists. The folder must be empty or hold a LeRobot dataset, and is replaced only once the new dataset is complete: a failed extraction leaves it untouched. |
+| `-l`, `--log <LEVEL>` | `INFO` | Logging verbosity. |
+
+A sequence that does not exist, was not ingested with `inject lerobot`, or cannot be merged with the previous ones is skipped with a warning, and the dataset is written with the remaining episodes. The command exits with code `1` if any sequence is skipped or the extraction fails.
+
+Video features are not supported yet.
+
+#### Examples
+
+```bash
+mosaico extract lerobot \
+  --saving-path ./exports \
+  --name pusht \
+  pusht_episode_000000 pusht_episode_000001
+```
+
+:::note
+In a shell like zsh, `!` triggers history expansion, so quote exclusion patterns (`"!/cam/debug*"`).
+:::
+
+## `mosaico examples`
+
+Runs the official SDK examples: small runnable programs for trying out the base features of Mosaico, such as ingesting a sample recording, querying the catalog and reading data back, against a quick-start Mosaico instance. The server is reached through the active connection profile.
+
+### `ls`
+
+Lists the available examples.
+
+```bash
+mosaico examples ls [--output table|csv]
+```
+
+### `<EXAMPLE>`
+
+Runs one example, e.g. `ros_injection`, `data_inspection` or `mujoco_vis`.
+
+```bash
+mosaico examples <EXAMPLE> [--log <LEVEL>]
+```
+
+| Option | Default | Description |
+| :--- | --- | :--- |
+| `-l`, `--log <LEVEL>` | `INFO` | Logging verbosity. |
+
+The examples don't support a custom CA certificate yet, so a profile's certificate path is ignored.
+
+#### Examples
+
+```bash
+mosaico examples ros_injection
+mosaico --profile staging examples query_catalogs --log DEBUG
+```
+
+:::note
+The `mosaicolabs.examples` script, which took `--host`, `--port`, `--tls` and `--api-key` options, is deprecated and will be removed in a future release.
+:::
+
+## `mosaico extension`
+
+### `ls`
+
+Lists every extension currently discoverable on `$PATH`, i.e. every executable named `mosaico-<name>`.
+
+```bash
+mosaico extension ls [--output table|csv]
+```
+
+If nothing is found, the command prints a hint instead of an empty table. Extensions are third-party subcommands, see [Extending the CLI](extending.md) for how they're built and dispatched.
+
+## Piping
+
+Most commands exchange CSV-formatted lines rather than raw arguments in the form of:
+
+```
+<locator>,<timestamp_ns_min>,<timestamp_ns_max>
+```
+
+- `<locator>` is a sequence name (e.g. `my_sequence`) or a topic path within a sequence (e.g. `my_sequence/imu/acceleration`); 
+- the two timestamps are the time range, in epoch nanoseconds.
+
+This is exactly what `sequence ls` and `topic ls` print in their CSV output, and exactly what `sequence stat`, `topic stat`, and `topic mcat` accept, so the typical flow is to pipe a listing straight into a follow-up command:
+
+```bash
+mosaico topic ls --locator "my_sequence/*" | mosaico topic mcat --count 100
+```
+
+Every listing command (`sequence ls`, `topic ls`, `extension ls`) detects whether its output is going to a terminal or being redirected. 
+Attached to a TTY, it renders a formatted, colorized table. Piped into a file or another program, it switches to plain CSV, one record per line, so results can be fed straight into another command or into tools like `jq`, `grep`, or `awk`. You can force either mode explicitly with `--output table` or `--output csv`.
+
+Chaining a search into a read this way turns each stage of the pipeline into a plain Unix filter: `topic ls` narrows the catalog down to a set of handlers by locator, `topic mcat` turns each handler into a stream of JSON messages, and a tool like `jq` reaches into those messages to pull out a single field. None of the three stages needs to know anything about the others beyond the line format they agree on, CSV handlers in, JSONL messages out.
+
+For example, to read the X-axis linear acceleration reported by every `imu` topic across the catalog:
+
+```bash
+mosaico topic ls --locator "*/imu" | mosaico topic mcat | jq '.acceleration.x'
+```
+
+`topic ls` resolves the `*/imu` pattern to one handler per matching topic and prints them as CSV; `topic mcat` reads that CSV from stdin and streams every message from those topics as JSON Lines; `jq '.acceleration.x'` then picks out just the `x` component of the `acceleration` vector from each line. Narrow the locator (e.g. `--locator "drive_01/imu"`) or add `--count` to `mcat` to work on a smaller slice first.

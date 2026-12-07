@@ -1,0 +1,61 @@
+name: libero-studio
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: mosaico
+      POSTGRES_USER: mosaico
+      POSTGRES_PASSWORD: ${STUDIO_DB_PASSWORD:?Run deploy/start.sh to initialize the local database password}
+    volumes:
+      - database:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "mosaico", "-d", "mosaico"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  mosaicod:
+    build:
+      context: ../mosaico
+      dockerfile: docker/dockerfiles/Dockerfile.mosaicod
+      args:
+        GIT_HASH: 70eee61bb2ed6f462440b791ab598556baab2a75
+    command: ["server", "--host", "0.0.0.0", "--port", "6726"]
+    environment:
+      MOSAICOD_DB_URL: postgresql://db:5432/mosaico
+      MOSAICOD_DB_USER: mosaico
+      MOSAICOD_DB_PASSWORD: ${STUDIO_DB_PASSWORD:?Run deploy/start.sh to initialize the local database password}
+      MOSAICOD_STORE_ENDPOINT: file:///
+      MOSAICOD_STORE_BUCKET: data
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - archive:/data
+    restart: unless-stopped
+
+  studio:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    depends_on:
+      mosaicod:
+        condition: service_started
+    ports:
+      - "127.0.0.1:8771:8771"
+    volumes:
+      - studio-cache:/root/.cache
+      - ./runs:/reports
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8771/api/library', timeout=5).close()"]
+      interval: 10s
+      timeout: 6s
+      retries: 30
+    restart: unless-stopped
+
+volumes:
+  database:
+  archive:
+  studio-cache:
