@@ -1,0 +1,172 @@
+//! This module provides the core data access layer for the application, managing connections
+//! to the database and offering utility functions for database operations.
+//!
+//! The central component is the [`Database`] struct, which holds the connection pool and
+//! methods for interacting with the database. Error handling is unified through the
+//! [`Error`] enum.
+
+use sqlx::Pool;
+use tracing::debug;
+use url::Url;
+
+use super::Error;
+
+/// The concrete database type used throughout this module.
+pub type DatabaseType = sqlx::Postgres;
+
+/// If the record has this id is not registered in the database.
+pub const UNREGISTERED: i32 = -1;
+
+/// This enum is used to tell whether a SELECT should acquire a shared or exclusive lock on the rows returned by the query.
+pub enum RowLocking {
+    /// No locking is applied on the row.
+    None,
+    /// Locking is applied to prevent concurrent updates or deletes on the row, while reads are still possible.
+    Shared,
+    /// Locking is applied and all other transactions must wait until the current one has finished.
+    Exclusive,
+}
+
+/// A trait for types that can provide a [`sqlx::Executor`].
+///
+/// This trait establishes a generic contract, allowing functions to operate
+/// on any type that can supply the necessary execution interface.
+pub trait AsExec {
+    /// Returns a reference to the underlying execution interface.
+    fn as_exec(&mut self) -> impl sqlx::Executor<'_, Database = DatabaseType>;
+}
+
+/// A wrapper struct for a database **Transaction**.
+///
+/// This structure provides control over the transaction lifecycle—allowing
+/// for atomic operations that can either be permanently saved
+/// ([`Tx::commit`]) or discarded ([`Tx::rollback`]).
+pub struct Tx<'a> {
+    inner: sqlx::Transaction<'a, DatabaseType>,
+}
+
+impl<'a> Tx<'a> {
+    pub async fn commit(self) -> Result<(), Error> {
+        self.inner.commit().await?;
+        Ok(())
+    }
+
+    pub async fn rollback(self) -> Result<(), Error> {
+        self.inner.rollback().await?;
+        Ok(())
+    }
+}
+
+impl<'a> AsExec for Tx<'a> {
+    fn as_exec(&mut self) -> impl sqlx::Executor<'_, Database = DatabaseType> {
+        &mut *self.inner
+    }
+}
+
+/// The **Connection** truct, designed to hold a reference to a core resource pool.
+pub struct Cx<'a> {
+    inner: &'a Pool<DatabaseType>,
+}
+
+impl<'a> AsExec for Cx<'a> {
+    /// Returns a reference to the inner resource pool as the execution interface.
+    ///
+    /// Since the inner `Pool` itself typically fulfills the `Executor` contract,
+    /// this method simply returns the reference to the internal resource.
+    fn as_exec(&mut self) -> impl sqlx::Executor<'_, Database = DatabaseType> {
+        self.inner
+    }
+}
+
+/// Configuration structure for initializing the [`Database`].
+pub struct Config {
+    /// Database URL, without credentials (e.g. `postgresql://host:port/dbname`).
+    pub db_url: Url,
+
+    /// Database user.
+    pub user: String,
+
+    /// Database password.
+    pub password: String,
+
+    /// Maximum number of connections established with the DMBS.
+    pub max_connections: u32,
+}
+
+#[derive(Clone)]
+pub struct Database {
+    pub(super) pool: Pool<DatabaseType>,
+}
+
+impl Database {
+    pub async fn try_new(config: &Config) -> Result<Self, Error> {
+        debug!("creating database connection pool");
+        let connect_options: sqlx::postgres::PgConnectOptions = config.db_url.as_str().parse()?;
+        let connect_options = connect_options
+            .username(&config.user)
+            .password(&config.password);
+
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(config.max_connections)
+            .connect_with(connect_options)
+            .await?;
+
+        debug!("running migrations");
+        sqlx::migrate!().run(&pool).await?;
+
+        Ok(Self { pool })
+    }
+
+    /// Builds a transaction.
+    ///
+    /// This call should be used when performing **write** operations on the
+    /// database.
+    pub async fn transaction(&self) -> Result<Tx<'_>, Error> {
+        Ok(Tx {
+            inner: self.pool.begin().await?,
+        })
+    }
+
+    /// Returns a connection to perform operations on the database.
+    ///
+    /// This call should be used when performing **read-only** operations on the database.
+    pub fn connection(&self) -> Cx<'_> {
+        Cx { inner: &self.pool }
+    }
+}
+
+/// Testing utilities for the database module.
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
+    pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
+    use std::ops::Deref;
+
+    /// A wrapper around the [`Database`] struct for testing purposes.
+    pub struct Database {
+        inner: super::Database,
+    }
+
+    impl Database {
+        /// Creates a new [`Database`] instance for testing using the provided database pool.
+        pub fn new(pool: sqlx::Pool<super::DatabaseType>) -> Self {
+            Self {
+                inner: super::Database { pool },
+            }
+        }
+
+        /// Provides access to the inner database pool.
+        pub fn pool(&self) -> &sqlx::Pool<super::DatabaseType> {
+            &self.inner.pool
+        }
+    }
+
+    /// Deref implementation to allow easy access to the inner [`Database`].
+    impl Deref for Database {
+        type Target = super::Database;
+
+        fn deref(&self) -> &Self::Target {
+            &self.inner
+        }
+    }
+}

@@ -1,0 +1,21 @@
+# Python environments and caches
+.venv*/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Local configuration and editor files
+.env
+.env.*
+!.env.example
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Generated studio recordings, verification reports, and logs
+/dashboard/runs/
+/deploy/runs/
+*.log

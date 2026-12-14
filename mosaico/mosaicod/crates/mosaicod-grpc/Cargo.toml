@@ -1,0 +1,35 @@
+[package]
+name = "mosaicod-grpc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[lib]
+name = "mosaicod_grpc"
+
+[dependencies]
+mosaicod-config = { workspace = true }
+mosaicod-grpc-common = { workspace = true }
+mosaicod-grpc-flight = { workspace = true }
+mosaicod-core = { workspace = true }
+mosaicod-db = { workspace = true, features = ["postgres"] }
+mosaicod-os = { workspace = true }
+mosaicod-instance-registry = { workspace = true }
+mosaicod-store = { workspace = true }
+mosaicod-ext = { workspace = true }
+mosaicod-hook = { workspace = true }
+
+arrow-flight = { workspace = true }
+tonic = { workspace = true }
+tower = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+chrono = { workspace = true }
+
+[dev-dependencies]
+mosaicod-config = { workspace = true, features = ["testing"] }
+mosaicod-store = { workspace = true, features = ["testing"] }
+mosaicod-db = { workspace = true, features = ["testing"] }
+sqlx = { workspace = true }

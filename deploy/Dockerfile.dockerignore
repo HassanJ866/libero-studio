@@ -1,0 +1,16 @@
+**
+!dashboard/
+!dashboard/**
+dashboard/runs
+dashboard/**/__pycache__
+!libero_native/
+!libero_native/**
+libero_native/**/__pycache__
+!mosaico/
+mosaico/**
+!mosaico/mosaico-sdk-py/
+!mosaico/mosaico-sdk-py/**
+!deploy/
+deploy/**
+!deploy/archive.json
+!deploy/seed_archive.py

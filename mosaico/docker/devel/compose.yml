@@ -1,0 +1,51 @@
+name: "mosaico-devel"
+services:
+  database:
+    image: postgres:16
+    container_name: db-devel 
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: mosaico
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  store:
+    image: ghcr.io/versity/versitygw:latest
+    container_name: store
+    ports:
+      - "127.0.0.1:7090:7090"  # S3 API
+      - "127.0.0.1:7091:7091"  # Admin API
+      - "127.0.0.1:8080:8080"  # Web UI
+    
+    environment:
+      ROOT_ACCESS_KEY: admin
+      ROOT_SECRET_KEY: password
+      VGW_PORT: ":7090"
+      VGW_ADMIN_PORT: ":7091"
+      VGW_WEBUI_PORT: ":8080"
+      VGW_WEBUI_GATEWAYS: "http://127.0.0.1:7090"
+      VGW_WEBUI_ADMIN_GATEWAYS: "http://127.0.0.1:7091"
+      VGW_BACKEND: posix
+      VGW_BACKEND_ARGS: /data/store
+      VGW_HEALTH: "/health"
+    volumes:
+      - /tmp/versitygw/store/mosaico:/data/store/mosaico
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:7090/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  postgres_data:
+

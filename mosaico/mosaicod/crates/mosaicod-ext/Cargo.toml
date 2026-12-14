@@ -1,0 +1,23 @@
+[package]
+name = "mosaicod-ext"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[features]
+testing = ["dep:fastrand"]
+
+[dependencies]
+mosaicod-core = { workspace = true }
+
+arrow = { workspace = true }
+arrow-cast = { workspace = true }
+arrow-schema = { workspace = true }
+tonic = { workspace = true }
+thiserror = { workspace = true }
+parquet = { workspace = true }
+futures = { workspace = true }
+tokio = { workspace = true }
+fastrand = { workspace = true, optional = true }

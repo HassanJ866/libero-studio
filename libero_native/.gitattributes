@@ -1,0 +1,2 @@
+# Semantic v1 records the SHA-256 of these source bytes in every enriched topic.
+semantic.py text eol=lf

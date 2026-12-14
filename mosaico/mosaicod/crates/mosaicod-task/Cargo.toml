@@ -1,0 +1,32 @@
+[package]
+name = "mosaicod-task"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[lib]
+name = "mosaicod_task"
+
+[dependencies]
+mosaicod-config = { workspace = true }
+mosaicod-core = { workspace = true }
+mosaicod-db = { workspace = true, features = ["postgres"] }
+mosaicod-os = { workspace = true }
+mosaicod-instance-registry = { workspace = true }
+mosaicod-store = { workspace = true }
+mosaicod-rw = { workspace = true }
+mosaicod-facade = { workspace = true }
+chrono = { workspace = true }
+tracing = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+datafusion = { workspace = true }
+futures = { workspace = true }
+
+[dev-dependencies]
+mosaicod-db = { workspace = true, features = ["postgres", "testing"] }
+mosaicod-store = { workspace = true, features = ["testing"] }
+sqlx = { workspace = true }
+rand = { workspace = true }

@@ -1,0 +1,130 @@
+--- a/src/mosaico_alchemy/manipulation/contracts.py
++++ b/src/mosaico_alchemy/manipulation/contracts.py
+@@ -10,10 +10,10 @@
+ from pathlib import Path
+ from typing import TYPE_CHECKING, Any, Callable, Iterable, Literal, Protocol, TypeAlias
+ 
+-from mosaicolabs.models import Serializable
++from mosaicolabs import Serializable
+ 
+ if TYPE_CHECKING:
+-    from mosaicolabs.ros_bridge import ROSAdapterBase
++    from mosaicolabs.bridges.ros import ROSAdapterBase
+ 
+ 
+ def normalize_topic_name(topic_name: str) -> str:
+--- a/src/mosaico_alchemy/manipulation/runner/runner.py
++++ b/src/mosaico_alchemy/manipulation/runner/runner.py
+@@ -13,8 +13,6 @@
+ from pathlib import Path
+ 
+ from mosaicolabs import MosaicoClient
+-from mosaicolabs.handlers.sequence_handler import SequenceHandler
+-from mosaicolabs.platform.helpers import _decode_app_metadata
+ from rich.console import Console
+ from rich.panel import Panel
+ 
+@@ -578,26 +576,10 @@
+         Raises:
+             ValueError: If the endpoint metadata is missing or malformed.
+         """
+-        flight_info, _ = SequenceHandler._get_flight_info(
+-            client=client._control_client,
+-            sequence_name=sequence_name,
+-        )
+-
+-        total_size_bytes = 0
+-        for endpoint in flight_info.endpoints:
+-            endpoint_metadata = _decode_app_metadata(endpoint.app_metadata)
+-            info_metadata = endpoint_metadata.get("info", {})
+-            if not isinstance(info_metadata, dict):
+-                raise ValueError(
+-                    f"Unexpected endpoint metadata format for '{sequence_name}'."
+-                )
+-
+-            endpoint_size = info_metadata.get("total_bytes")
+-            if endpoint_size is None:
+-                raise ValueError(
+-                    f"Missing 'total_bytes' in endpoint metadata for '{sequence_name}'."
+-                )
+-
+-            total_size_bytes += int(endpoint_size)
+-
+-        return total_size_bytes
++        handler = client.sequence_handler(sequence_name)
++        if handler is None:
++            raise ValueError(f"Sequence unavailable: {sequence_name}")
++        try:
++            return handler.total_size_bytes
++        finally:
++            handler.close()
+--- a/src/mosaico_alchemy/manipulation/adapters/mml/robot/tekscan_sensor.py
++++ b/src/mosaico_alchemy/manipulation/adapters/mml/robot/tekscan_sensor.py
+@@ -1,7 +1,7 @@
+ from typing import Any, Optional
+ 
+-from mosaicolabs.ros_bridge import ROSAdapterBase
+-from mosaicolabs.ros_bridge.adapters.helpers import _validate_msgdata
++from mosaicolabs.bridges.ros import ROSAdapterBase
++from mosaicolabs.bridges.ros.adapters.helpers import _validate_msgdata
+ 
+ from mosaico_alchemy.manipulation.ontology import TekscanSensor
+ 
+--- a/src/mosaico_alchemy/manipulation/adapters/mml/robot/joint_torque_command.py
++++ b/src/mosaico_alchemy/manipulation/adapters/mml/robot/joint_torque_command.py
+@@ -1,7 +1,7 @@
+ from typing import Any, Optional
+ 
+-from mosaicolabs.ros_bridge import ROSAdapterBase
+-from mosaicolabs.ros_bridge.adapters.helpers import _validate_msgdata
++from mosaicolabs.bridges.ros import ROSAdapterBase
++from mosaicolabs.bridges.ros.adapters.helpers import _validate_msgdata
+ 
+ from mosaico_alchemy.manipulation.ontology import JointTorqueCommand
+ 
+--- a/src/mosaico_alchemy/manipulation/adapters/mml/audio/audio_data.py
++++ b/src/mosaico_alchemy/manipulation/adapters/mml/audio/audio_data.py
+@@ -1,7 +1,7 @@
+ from typing import Any, Optional
+ 
+-from mosaicolabs.ros_bridge import ROSAdapterBase, register_default_adapter
+-from mosaicolabs.ros_bridge.adapters.helpers import _validate_msgdata
++from mosaicolabs.bridges.ros import ROSAdapterBase, register_default_adapter
++from mosaicolabs.bridges.ros.adapters.helpers import _validate_msgdata
+ 
+ from mosaico_alchemy.manipulation.ontology import AudioData
+ 
+--- a/src/mosaico_alchemy/manipulation/adapters/mml/audio/audio_info.py
++++ b/src/mosaico_alchemy/manipulation/adapters/mml/audio/audio_info.py
+@@ -1,7 +1,7 @@
+ from typing import Any, Optional
+ 
+-from mosaicolabs.ros_bridge import ROSAdapterBase, register_default_adapter
+-from mosaicolabs.ros_bridge.adapters.helpers import _validate_msgdata
++from mosaicolabs.bridges.ros import ROSAdapterBase, register_default_adapter
++from mosaicolabs.bridges.ros.adapters.helpers import _validate_msgdata
+ 
+ from mosaico_alchemy.manipulation.ontology import AudioInfo
+ from mosaico_alchemy.manipulation.ontology.audio import AudioFormat
+--- a/src/mosaico_alchemy/manipulation/runner/executors/rosbag_executor.py
++++ b/src/mosaico_alchemy/manipulation/runner/executors/rosbag_executor.py
+@@ -51,8 +51,8 @@
+         topics, applies adapter overrides only to surviving topics, and returns the
+         total message count for reporting.
+         """
+-        from mosaicolabs.ros_bridge import ROSInjectionConfig
+-        from mosaicolabs.ros_bridge.loader import LoaderErrorPolicy, ROSLoader
++        from mosaicolabs.bridges.ros import ROSInjectionConfig
++        from mosaicolabs.bridges.ros.loader import LoaderErrorPolicy, ROSLoader
+ 
+         requested_topics = plan.default_topics
+         if not requested_topics:
+@@ -143,7 +143,7 @@
+             total_messages,
+         )
+ 
+-        from mosaicolabs.ros_bridge import RosbagInjector
++        from mosaicolabs.bridges.ros import RosbagInjector
+ 
+         injector = RosbagInjector(config)
+         injector.run()
